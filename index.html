@@ -1,0 +1,874 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>超級馬力歐冒險</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #202020;
+            overflow: hidden;
+            font-family: 'Press Start 2P', cursive, sans-serif;
+            touch-action: none; /* Prevent pull-to-refresh on mobile */
+        }
+
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            background: #5c94fc; /* Sky blue */
+        }
+
+        canvas {
+            display: block;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+
+        .hud {
+            padding: 20px;
+            color: white;
+            text-shadow: 2px 2px 0 #000;
+            font-size: 20px;
+            display: flex;
+            justify-content: space-between;
+            width: 90%;
+            align-self: center;
+        }
+
+        /* Mobile Controls */
+        #mobile-controls {
+            display: none;
+            width: 100%;
+            height: 120px;
+            padding-bottom: 20px;
+            pointer-events: auto;
+            justify-content: space-between;
+            align-items: center;
+            padding: 0 40px;
+            box-sizing: border-box;
+        }
+
+        .control-btn {
+            width: 80px;
+            height: 80px;
+            background: rgba(255, 255, 255, 0.3);
+            border-radius: 50%;
+            border: 2px solid white;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 30px;
+            color: white;
+            user-select: none;
+            backdrop-filter: blur(5px);
+        }
+
+        .control-btn:active {
+            background: rgba(255, 255, 255, 0.6);
+            transform: scale(0.95);
+        }
+
+        .d-pad {
+            display: flex;
+            gap: 20px;
+        }
+
+        /* Start Screen Overlay */
+        #start-screen, #game-over-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.7);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            pointer-events: auto;
+            z-index: 10;
+        }
+
+        h1 {
+            font-size: 40px;
+            color: #ffcc00;
+            text-shadow: 4px 4px 0 #b33600;
+            text-align: center;
+            line-height: 1.5;
+            margin-bottom: 20px;
+        }
+
+        .btn {
+            background: #e60012;
+            color: white;
+            border: 4px solid white;
+            padding: 15px 30px;
+            font-family: inherit;
+            font-size: 20px;
+            cursor: pointer;
+            text-transform: uppercase;
+            box-shadow: 0 6px 0 #8b0000;
+            transition: transform 0.1s;
+        }
+
+        .btn:active {
+            transform: translateY(6px);
+            box-shadow: 0 0 0 #8b0000;
+        }
+
+        p {
+            line-height: 1.6;
+            text-align: center;
+            font-size: 14px;
+            color: #ddd;
+            margin-bottom: 30px;
+        }
+
+        @media (max-width: 768px) {
+            #mobile-controls {
+                display: flex;
+            }
+            h1 { font-size: 28px; }
+            .hud { font-size: 14px; }
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas"></canvas>
+    
+    <div id="ui-layer">
+        <div class="hud">
+            <div>分數: <span id="score">000000</span></div>
+            <div>世界: 1-1</div>
+            <div>金幣: <span id="coins">0</span></div>
+        </div>
+
+        <div id="mobile-controls">
+            <div class="d-pad">
+                <div class="control-btn" id="btn-left">←</div>
+                <div class="control-btn" id="btn-right">→</div>
+            </div>
+            <div class="control-btn" id="btn-jump" style="background: rgba(255,0,0,0.3)">A</div>
+        </div>
+    </div>
+
+    <div id="start-screen">
+        <h1>超級<br>馬力歐冒險</h1>
+        <p>電腦: 方向鍵或 WASD 移動，空白鍵跳躍<br>手機: 使用螢幕按鈕</p>
+        <button class="btn" onclick="startGame()">開始遊戲</button>
+    </div>
+
+    <div id="game-over-screen" style="display: none;">
+        <h1 id="go-title">遊戲結束</h1>
+        <p>最終分數: <span id="final-score">0</span></p>
+        <button class="btn" onclick="resetGame()">再玩一次</button>
+    </div>
+</div>
+
+<script>
+/**
+ * 簡易 8-bit 音效合成器
+ * 使用 Web Audio API，無需外部資源
+ */
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+const Sound = {
+    playTone: (freq, type, duration) => {
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+    },
+    jump: () => Sound.playTone(400, 'square', 0.2),
+    coin: () => {
+        Sound.playTone(900, 'sine', 0.1);
+        setTimeout(() => Sound.playTone(1200, 'sine', 0.2), 100);
+    },
+    stomp: () => Sound.playTone(150, 'sawtooth', 0.1),
+    die: () => {
+        Sound.playTone(300, 'sawtooth', 0.5);
+        setTimeout(() => Sound.playTone(250, 'sawtooth', 0.5), 400);
+    },
+    win: () => {
+        [523, 659, 784, 1046, 784, 1046].forEach((f, i) => {
+            setTimeout(() => Sound.playTone(f, 'square', 0.2), i * 150);
+        });
+    }
+};
+
+/**
+ * 遊戲引擎與邏輯
+ */
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+let gameState = 'MENU'; // MENU, PLAYING, GAMEOVER, WIN
+let width = window.innerWidth;
+let height = window.innerHeight;
+canvas.width = width;
+canvas.height = height;
+
+let gameLoopId;
+let score = 0;
+let coinCount = 0;
+let keys = {};
+let camera = { x: 0, y: 0 };
+
+// 實體類別
+class Entity {
+    constructor(x, y, w, h, color) {
+        this.x = x;
+        this.y = y;
+        this.w = w;
+        this.h = h;
+        this.vx = 0;
+        this.vy = 0;
+        this.color = color;
+        this.markedForDeletion = false;
+    }
+
+    draw(ctx, camX) {
+        ctx.fillStyle = this.color;
+        ctx.fillRect(this.x - camX, this.y, this.w, this.h);
+    }
+
+    update() {}
+
+    getBounds() {
+        return { left: this.x, right: this.x + this.w, top: this.y, bottom: this.y + this.h };
+    }
+}
+
+class Player extends Entity {
+    constructor(x, y) {
+        super(x, y, 30, 30, '#ff3333');
+        this.speed = 5;
+        this.jumpForce = 14; // 跳躍力道
+        this.gravity = 0.6;
+        this.grounded = false;
+        this.invincible = false;
+        this.facingRight = true;
+    }
+
+    update(platforms, enemies) {
+        // 水平移動
+        if (keys['ArrowRight'] || keys['d'] || keys['D'] || touchControls.right) {
+            this.vx = this.speed;
+            this.facingRight = true;
+        } else if (keys['ArrowLeft'] || keys['a'] || keys['A'] || touchControls.left) {
+            this.vx = -this.speed;
+            this.facingRight = false;
+        } else {
+            this.vx = 0;
+        }
+
+        this.x += this.vx;
+
+        // 水平碰撞
+        this.checkPlatformCollisions(platforms, 'x');
+
+        // 跳躍
+        if ((keys[' '] || keys['ArrowUp'] || keys['w'] || keys['W'] || touchControls.jump) && this.grounded) {
+            this.vy = -this.jumpForce;
+            this.grounded = false;
+            Sound.jump();
+        }
+
+        // 重力
+        this.vy += this.gravity;
+        this.y += this.vy;
+
+        // 垂直碰撞
+        this.grounded = false;
+        this.checkPlatformCollisions(platforms, 'y');
+
+        // 邊界檢查
+        if (this.y > height + 100) {
+            die();
+        }
+        if (this.x < 0) this.x = 0;
+
+        // 敵人碰撞
+        this.checkEnemyCollisions(enemies);
+    }
+
+    checkPlatformCollisions(platforms, axis) {
+        for (let p of platforms) {
+            if (this.x < p.x + p.w && this.x + this.w > p.x &&
+                this.y < p.y + p.h && this.y + this.h > p.y) {
+                
+                if (axis === 'x') {
+                    if (this.vx > 0) this.x = p.x - this.w;
+                    else if (this.vx < 0) this.x = p.x + p.w;
+                } else {
+                    if (this.vy > 0) { // 落地
+                        this.y = p.y - this.h;
+                        this.vy = 0;
+                        this.grounded = true;
+                    } else if (this.vy < 0) { // 撞頭
+                        this.y = p.y + p.h;
+                        this.vy = 0;
+                        // 處理特殊方塊
+                        if (p instanceof QuestionBlock) {
+                            p.hit();
+                        } else if (p instanceof BrickBlock) {
+                            p.break();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    checkEnemyCollisions(enemies) {
+        if (this.invincible) return;
+
+        for (let e of enemies) {
+            if (!e.dead && 
+                this.x < e.x + e.w && this.x + this.w > e.x &&
+                this.y < e.y + e.h && this.y + this.h > e.y) {
+                
+                // 踩到敵人 (玩家中心點在敵人上方，且正在下降)
+                if (this.vy > 0 && this.y + this.h - this.vy < e.y + e.h * 0.5) {
+                    e.die();
+                    this.vy = -8; // 反彈
+                    score += 100;
+                    Sound.stomp();
+                    updateUI();
+                } else {
+                    die();
+                }
+            }
+        }
+    }
+
+    draw(ctx, camX) {
+        // 簡單的馬力歐像素繪圖
+        let x = Math.round(this.x - camX);
+        let y = Math.round(this.y);
+        
+        // 身體
+        ctx.fillStyle = '#ff0000'; // Red shirt
+        ctx.fillRect(x, y + 10, 30, 20);
+        
+        // 吊帶褲
+        ctx.fillStyle = '#0000ff'; // Blue pants
+        ctx.fillRect(x + 5, y + 20, 20, 10);
+        ctx.fillRect(x + 5, y + 15, 5, 10); // Strap
+        ctx.fillRect(x + 20, y + 15, 5, 10); // Strap
+
+        // 頭
+        ctx.fillStyle = '#ffcc99'; // Skin
+        ctx.fillRect(x + 2, y, 26, 12);
+
+        // 帽子
+        ctx.fillStyle = '#ff0000';
+        ctx.fillRect(x, y - 4, 30, 6);
+        ctx.fillRect(this.facingRight ? x + 10 : x - 5, y - 4, 20, 6);
+
+        // 鬍子
+        ctx.fillStyle = 'black';
+        if (this.facingRight) {
+            ctx.fillRect(x + 20, y + 8, 8, 4); // Mustache
+            ctx.fillRect(x + 22, y + 2, 4, 4); // Eye
+        } else {
+            ctx.fillRect(x + 2, y + 8, 8, 4);
+            ctx.fillRect(x + 4, y + 2, 4, 4);
+        }
+    }
+}
+
+class Enemy extends Entity {
+    constructor(x, y) {
+        super(x, y, 32, 32, '#8B4513'); // Brown Goomba
+        this.vx = -2;
+        this.dead = false;
+        this.deadTimer = 0;
+    }
+
+    update(platforms) {
+        if (this.dead) {
+            this.deadTimer++;
+            if (this.deadTimer > 20) this.markedForDeletion = true;
+            return;
+        }
+
+        // 簡單巡邏邏輯
+        this.x += this.vx;
+
+        // 撞牆轉向 & 掉落偵測
+        let onGround = false;
+        for (let p of platforms) {
+            // 垂直碰撞
+            if (this.x < p.x + p.w && this.x + this.w > p.x &&
+                this.y + this.h >= p.y && this.y + this.h <= p.y + 10) {
+                onGround = true;
+            }
+            
+            // 水平碰撞
+            if (this.y < p.y + p.h && this.y + this.h > p.y &&
+                this.x < p.x + p.w && this.x + this.w > p.x) {
+                this.vx *= -1;
+                this.x += this.vx * 2;
+            }
+        }
+        
+        if (!onGround) {
+            this.y += 5; // 簡單重力
+            // 如果掉出地圖，移除
+            if (this.y > height + 100) this.markedForDeletion = true;
+        }
+    }
+
+    die() {
+        this.dead = true;
+        this.h = 16;
+        this.y += 16;
+    }
+
+    draw(ctx, camX) {
+        let x = Math.round(this.x - camX);
+        let y = Math.round(this.y);
+
+        if (this.dead) {
+            ctx.fillStyle = '#5c3a1e';
+            ctx.fillRect(x, y, 32, 16);
+            return;
+        }
+
+        // 蘑菇頭
+        ctx.fillStyle = '#8B4513';
+        ctx.beginPath();
+        ctx.arc(x + 16, y + 16, 16, 0, Math.PI * 2); // 只是個圓
+        ctx.fill();
+
+        // 身體
+        ctx.fillStyle = '#FFE4C4';
+        ctx.fillRect(x + 8, y + 20, 16, 12);
+
+        // 眼睛
+        ctx.fillStyle = 'black';
+        ctx.fillRect(x + 6, y + 8, 6, 6);
+        ctx.fillRect(x + 20, y + 8, 6, 6);
+
+        // 腳 (簡單動畫)
+        ctx.fillStyle = 'black';
+        if (Math.floor(Date.now() / 200) % 2 === 0) {
+            ctx.fillRect(x + 2, y + 28, 10, 4);
+            ctx.fillRect(x + 20, y + 28, 10, 4);
+        } else {
+             ctx.fillRect(x + 4, y + 28, 10, 4);
+             ctx.fillRect(x + 18, y + 28, 10, 4);
+        }
+    }
+}
+
+class Block extends Entity {
+    constructor(x, y, type) {
+        super(x, y, 40, 40, '#666');
+        this.type = type; // 'ground', 'brick', 'question', 'pipe'
+        this.originalY = y;
+        this.bounce = 0;
+    }
+
+    draw(ctx, camX) {
+        let x = this.x - camX;
+        let y = this.y - this.bounce;
+
+        if (this.bounce > 0) this.bounce -= 2;
+
+        if (this.type === 'ground') {
+            ctx.fillStyle = '#795548'; // 泥土
+            ctx.fillRect(x, y, this.w, this.h);
+            ctx.fillStyle = '#4CAF50'; // 草皮
+            ctx.fillRect(x, y, this.w, 10);
+        } else if (this.type === 'brick') {
+            ctx.fillStyle = '#B71C1C';
+            ctx.fillRect(x, y, this.w, this.h);
+            ctx.strokeStyle = '#000';
+            ctx.strokeRect(x, y, this.w, this.h);
+            ctx.fillStyle = 'rgba(0,0,0,0.1)';
+            ctx.fillRect(x + 5, y + 5, 30, 10);
+            ctx.fillRect(x + 5, y + 25, 30, 10);
+        } else if (this.type === 'question') {
+            ctx.fillStyle = '#FFD700'; // Gold
+            ctx.fillRect(x, y, this.w, this.h);
+            ctx.fillStyle = '#8B4500';
+            ctx.font = 'bold 24px monospace';
+            ctx.fillText('?', x + 12, y + 28);
+            ctx.strokeStyle = '#B8860B';
+            ctx.strokeRect(x, y, this.w, this.h);
+            // 鉚釘
+            ctx.fillStyle = 'black';
+            ctx.fillRect(x+2, y+2, 2, 2);
+            ctx.fillRect(x+36, y+2, 2, 2);
+            ctx.fillRect(x+2, y+36, 2, 2);
+            ctx.fillRect(x+36, y+36, 2, 2);
+        } else if (this.type === 'used') {
+            ctx.fillStyle = '#8D6E63';
+            ctx.fillRect(x, y, this.w, this.h);
+            ctx.strokeStyle = 'black';
+            ctx.strokeRect(x, y, this.w, this.h);
+        } else if (this.type === 'pipe') {
+            ctx.fillStyle = '#00AA00';
+            ctx.fillRect(x, y, this.w, this.h);
+            ctx.strokeStyle = '#004400';
+            ctx.strokeRect(x, y, this.w, this.h);
+            // 光澤
+            ctx.fillStyle = 'rgba(255,255,255,0.2)';
+            ctx.fillRect(x + 5, y, 5, this.h);
+        }
+    }
+}
+
+class QuestionBlock extends Block {
+    constructor(x, y) {
+        super(x, y, 'question');
+        this.used = false;
+    }
+
+    hit() {
+        if (!this.used) {
+            this.used = true;
+            this.type = 'used';
+            this.bounce = 10;
+            score += 200;
+            coinCount++;
+            Sound.coin();
+            updateUI();
+            particles.push(new CoinParticle(this.x, this.y - 30));
+        }
+    }
+}
+
+class BrickBlock extends Block {
+    constructor(x, y) {
+        super(x, y, 'brick');
+    }
+    break() {
+        this.bounce = 5;
+        Sound.stomp(); // Bonk sound
+    }
+}
+
+class CoinParticle {
+    constructor(x, y) {
+        this.x = x;
+        this.y = y;
+        this.vy = -6;
+        this.life = 20;
+    }
+    update() {
+        this.y += this.vy;
+        this.vy += 0.5;
+        this.life--;
+    }
+    draw(ctx, camX) {
+        ctx.fillStyle = '#FFD700';
+        ctx.beginPath();
+        ctx.ellipse(this.x - camX + 20, this.y + 20, 10, 15, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#FFF';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+    }
+}
+
+class Flag extends Entity {
+    constructor(x, y) {
+        super(x, y, 10, 300, '#000'); // Pole
+    }
+    draw(ctx, camX) {
+        let x = this.x - camX;
+        ctx.fillStyle = '#222';
+        ctx.fillRect(x, this.y, 10, 300); // Pole
+        ctx.fillStyle = '#00FF00';
+        ctx.beginPath();
+        ctx.moveTo(x + 10, this.y + 20);
+        ctx.lineTo(x + 60, this.y + 45);
+        ctx.lineTo(x + 10, this.y + 70);
+        ctx.fill();
+        
+        ctx.fillStyle = '#8B4513'; // Base
+        ctx.fillRect(x - 15, this.y + 280, 40, 20);
+    }
+}
+
+// 遊戲變數
+let player;
+let platforms = [];
+let enemies = [];
+let particles = [];
+let flag;
+let touchControls = { left: false, right: false, jump: false };
+
+function initGame() {
+    // 調整 Canvas 大小
+    width = window.innerWidth;
+    height = window.innerHeight;
+    canvas.width = width;
+    canvas.height = height;
+
+    score = 0;
+    coinCount = 0;
+    updateUI();
+
+    createLevel();
+}
+
+function createLevel() {
+    player = new Player(100, height - 200);
+    platforms = [];
+    enemies = [];
+    particles = [];
+    
+    let floorY = height - 60;
+    let levelLength = 3000;
+
+    // 地面
+    for (let x = 0; x < levelLength; x += 40) {
+        if (x > 600 && x < 750) continue; // 坑洞
+        if (x > 2200 && x < 2350) continue; // 坑洞
+        platforms.push(new Block(x, floorY, 'ground'));
+        // 填滿底部
+        platforms.push(new Block(x, floorY + 40, 'ground'));
+        platforms.push(new Block(x, floorY + 80, 'ground'));
+    }
+
+    // 終點旗
+    flag = new Flag(levelLength - 100, floorY - 280);
+
+    // 平台產生器
+    const patterns = [
+        // 簡單問號塊
+        (x) => {
+            platforms.push(new QuestionBlock(x, floorY - 150));
+        },
+        // 磚塊組
+        (x) => {
+            platforms.push(new BrickBlock(x, floorY - 150));
+            platforms.push(new QuestionBlock(x + 40, floorY - 150));
+            platforms.push(new BrickBlock(x + 80, floorY - 150));
+            enemies.push(new Enemy(x + 40, floorY - 40));
+        },
+        // 高平台
+        (x) => {
+             platforms.push(new Block(x, floorY - 100, 'brick'));
+             platforms.push(new Block(x + 40, floorY - 100, 'brick'));
+             platforms.push(new QuestionBlock(x + 80, floorY - 220));
+        },
+        // 水管
+        (x) => {
+            let pipeH = 80;
+            platforms.push(new Block(x, floorY - pipeH, 'pipe'));
+            platforms[platforms.length-1].w = 60;
+            platforms[platforms.length-1].h = pipeH;
+            
+            enemies.push(new Enemy(x + 200, floorY - 40));
+        }
+    ];
+
+    let currentX = 400;
+    while(currentX < levelLength - 400) {
+        let r = Math.floor(Math.random() * patterns.length);
+        patterns[r](currentX);
+        currentX += 300 + Math.random() * 200;
+    }
+    
+    // 牆壁防止往左走
+    platforms.push(new Block(-40, 0, 'ground'));
+    platforms[platforms.length-1].h = height * 2;
+}
+
+function update() {
+    if (gameState !== 'PLAYING') return;
+
+    player.update(platforms, enemies);
+
+    // 相機跟隨
+    let targetCamX = player.x - width / 3;
+    // 限制相機範圍
+    targetCamX = Math.max(0, targetCamX); 
+    
+    // 平滑移動相機
+    camera.x += (targetCamX - camera.x) * 0.1;
+
+    // 敵人更新
+    enemies.forEach(e => e.update(platforms));
+    enemies = enemies.filter(e => !e.markedForDeletion);
+
+    // 粒子更新
+    particles.forEach(p => p.update());
+    particles = particles.filter(p => p.life > 0);
+
+    // 檢查勝利
+    if (player.x > flag.x) {
+        win();
+    }
+}
+
+function draw() {
+    // 背景 (天空)
+    ctx.fillStyle = '#5c94fc';
+    ctx.fillRect(0, 0, width, height);
+
+    // 背景雲朵裝飾 (視差捲動)
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    ctx.beginPath();
+    ctx.arc(200 - camera.x * 0.5, 100, 30, 0, Math.PI*2);
+    ctx.arc(240 - camera.x * 0.5, 110, 40, 0, Math.PI*2);
+    ctx.arc(280 - camera.x * 0.5, 100, 30, 0, Math.PI*2);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(800 - camera.x * 0.5, 150, 40, 0, Math.PI*2);
+    ctx.arc(850 - camera.x * 0.5, 160, 50, 0, Math.PI*2);
+    ctx.fill();
+
+    // 繪製物件
+    if (platforms) {
+        platforms.forEach(p => {
+            // 效能優化：只繪製畫面內的
+            if (p.x - camera.x < width && p.x + p.w - camera.x > -50) {
+                p.draw(ctx, camera.x);
+            }
+        });
+    }
+
+    if (flag) {
+        flag.draw(ctx, camera.x);
+    }
+
+    if (enemies) {
+        enemies.forEach(e => {
+            if (e.x - camera.x < width && e.x + e.w - camera.x > -50) {
+                e.draw(ctx, camera.x);
+            }
+        });
+    }
+
+    if (player) {
+        player.draw(ctx, camera.x);
+    }
+
+    if (particles) {
+        particles.forEach(p => p.draw(ctx, camera.x));
+    }
+}
+
+function gameLoop() {
+    update();
+    draw();
+    if (gameState === 'PLAYING' || gameState === 'WIN') {
+        requestAnimationFrame(gameLoop);
+    }
+}
+
+function startGame() {
+    document.getElementById('start-screen').style.display = 'none';
+    document.getElementById('game-over-screen').style.display = 'none';
+    gameState = 'PLAYING';
+    initGame();
+    gameLoop();
+}
+
+function die() {
+    gameState = 'GAMEOVER';
+    Sound.die();
+    setTimeout(() => {
+        document.getElementById('go-title').innerText = "遊戲結束";
+        document.getElementById('final-score').innerText = score;
+        document.getElementById('game-over-screen').style.display = 'flex';
+    }, 1000);
+}
+
+function win() {
+    gameState = 'WIN';
+    Sound.win();
+    draw(); // Draw final frame
+    setTimeout(() => {
+        document.getElementById('go-title').innerText = "關卡完成！";
+        document.getElementById('final-score').innerText = score;
+        document.getElementById('game-over-screen').style.display = 'flex';
+    }, 2000);
+}
+
+function resetGame() {
+    startGame();
+}
+
+function updateUI() {
+    document.getElementById('score').innerText = score.toString().padStart(6, '0');
+    document.getElementById('coins').innerText = coinCount;
+}
+
+// 輸入監聽
+window.addEventListener('keydown', e => {
+    keys[e.key] = true;
+});
+
+window.addEventListener('keyup', e => {
+    keys[e.key] = false;
+});
+
+// 手機觸控監聽
+const setupTouch = (id, key) => {
+    const el = document.getElementById(id);
+    el.addEventListener('touchstart', (e) => { e.preventDefault(); touchControls[key] = true; });
+    el.addEventListener('touchend', (e) => { e.preventDefault(); touchControls[key] = false; });
+    // Mouse fallback for testing on desktop
+    el.addEventListener('mousedown', (e) => { touchControls[key] = true; });
+    el.addEventListener('mouseup', (e) => { touchControls[key] = false; });
+    el.addEventListener('mouseleave', (e) => { touchControls[key] = false; });
+};
+
+setupTouch('btn-left', 'left');
+setupTouch('btn-right', 'right');
+setupTouch('btn-jump', 'jump');
+
+// 視窗調整
+window.addEventListener('resize', () => {
+    width = window.innerWidth;
+    height = window.innerHeight;
+    canvas.width = width;
+    canvas.height = height;
+    if(platforms.length > 0) {
+        // 簡單重設地面高度邏輯，防止resize導致掉下去
+        // 實際遊戲可能需要更複雜的重繪，這裡簡化處理
+    }
+});
+
+// 初始加載
+draw(); // 畫初始畫面
+
+</script>
+</body>
+</html>
